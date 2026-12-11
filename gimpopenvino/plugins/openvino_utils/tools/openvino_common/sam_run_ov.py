@@ -347,8 +347,12 @@ class SamOV:
     def upscale_logits(self, lowres):
         """256x256 low-res logits -> logits at the original image size."""
         h, w = self.original_size
-        lh, lw = self._lowres_valid_size()
-        return cv2.resize(lowres[:lh, :lw], (w, h), interpolation=cv2.INTER_LINEAR)
+        nh, nw = self.resized_size
+        if (nh, nw) != (INPUT_SIZE, INPUT_SIZE):
+            # Remove SAM's letterbox padding at the input resolution: the resized image rarely
+            # ends on a low-res pixel boundary, and cropping there would stretch padding into it.
+            lowres = cv2.resize(lowres, (INPUT_SIZE, INPUT_SIZE), interpolation=cv2.INTER_LINEAR)[:nh, :nw]
+        return cv2.resize(lowres, (w, h), interpolation=cv2.INTER_LINEAR)
 
     def predict(self, points=None, labels=None, box=None):
         """
@@ -406,18 +410,20 @@ class SamOV:
             coords = np.stack([batch, np.zeros_like(batch)], axis=1)
             labels = np.tile(np.array([[1, -1]], dtype=np.float32), (len(batch), 1))
             masks, iou = self.decode(coords, labels)
-            masks = masks[:, 1:, :lh, :lw].reshape(-1, lh, lw)
+            masks = masks[:, 1:].reshape(-1, LOWRES_SIZE, LOWRES_SIZE)
             iou = iou[:, 1:].reshape(-1)
 
             keep = iou > pred_iou_thresh
             masks, iou = masks[keep], iou[keep]
             if len(masks):
-                inter = (masks > stability_score_offset).sum(axis=(1, 2))
-                union = (masks > -stability_score_offset).sum(axis=(1, 2))
+                # Stability and boxes only look at the image, not at SAM's letterbox padding.
+                valid = masks[:, :lh, :lw]
+                inter = (valid > stability_score_offset).sum(axis=(1, 2))
+                union = (valid > -stability_score_offset).sum(axis=(1, 2))
                 stability = inter / np.maximum(union, 1)
                 keep = stability > stability_score_thresh
                 for m, s in zip(masks[keep], iou[keep]):
-                    binary = m > 0.0
+                    binary = m[:lh, :lw] > 0.0
                     ys_, xs_ = np.nonzero(binary)
                     if len(xs_) == 0:
                         continue
@@ -434,7 +440,7 @@ class SamOV:
         min_area = min_mask_area_fraction * h * w
         results = []
         for i in keep:
-            mask = cv2.resize(candidates[i], (w, h), interpolation=cv2.INTER_LINEAR) > 0.0
+            mask = self.upscale_logits(candidates[i]) > 0.0
             if mask.sum() >= min_area:
                 results.append(mask)
         return results
