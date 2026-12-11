@@ -19,7 +19,9 @@ import gettext
 import subprocess
 import json
 import os
+import shutil
 import sys
+import tempfile
 import time
 sys.path.extend([os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "openvino_utils")])
 from plugin_utils import *
@@ -96,13 +98,10 @@ def open_help():
     Gio.app_info_launch_default_for_uri(HELP_URL, None)
 
 
-def run_sam(image, request, config_path_output, progress_bar=None, dialog=None):
+def run_sam(image, request, config_path_output, work_dir, progress_bar=None, dialog=None):
     """Runs the SAM tool in a subprocess. Returns (result dict, error message)."""
-    work_dir = os.path.join(config_path_output["weight_path"], "..")
     run_file = os.path.join(work_dir, "gimp_openvino_run.json")
     status_file = os.path.join(work_dir, "sam_status.json")
-    if os.path.isfile(status_file):
-        os.remove(status_file)
 
     save_image(image, None, os.path.join(work_dir, "cache.png"))
     request["inference_status"] = "started"
@@ -111,7 +110,7 @@ def run_sam(image, request, config_path_output, progress_bar=None, dialog=None):
 
     creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     proc = subprocess.Popen(
-        [config_path_output["python_path"], config_path_output["plugin_path"]],
+        [config_path_output["python_path"], config_path_output["plugin_path"], "--work-dir", work_dir],
         creationflags=creationflags,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -162,12 +161,11 @@ def run_sam(image, request, config_path_output, progress_bar=None, dialog=None):
     return result, None
 
 
-def add_result(image, request, config_path_output):
-    cache_png = os.path.join(config_path_output["weight_path"], "..", "cache.png")
+def add_result(image, request, work_dir):
+    cache_png = os.path.join(work_dir, "cache.png")
     loaded = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, Gio.file_new_for_path(cache_png))
     layer = Gimp.Layer.new_from_drawable(loaded.get_layers()[0], image)
     loaded.delete()
-    os.remove(cache_png)
 
     image.undo_group_start()
     layer.set_name(LAYER_NAME)
@@ -200,11 +198,17 @@ def segment(image, config, config_path_output, progress_bar=None, dialog=None):
                      "mark points on the object, then run Image Segmentation again.")
         request.update(points=points, labels=labels, box=box)
 
-    _result, error = run_sam(image, request, config_path_output, progress_bar, dialog)
-    if error:
-        return error
-    add_result(image, request, config_path_output)
-    return None
+    # Each run has its own work folder, so runs from several images at the same time
+    # (or another plugin's files in the GIMP-OpenVINO folder) cannot mix up their files.
+    work_dir = tempfile.mkdtemp(prefix="sam_run_", dir=os.path.join(config_path_output["weight_path"], ".."))
+    try:
+        _result, error = run_sam(image, request, config_path_output, work_dir, progress_bar, dialog)
+        if error:
+            return error
+        add_result(image, request, work_dir)
+        return None
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
 
 
 def load_config_paths():

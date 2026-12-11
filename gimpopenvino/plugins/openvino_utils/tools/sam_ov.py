@@ -5,8 +5,8 @@
 Runs image segmentation (SAM / SAM 2) for the GIMP Image Segmentation plugin.
 
 Reads the request from gimp_openvino_run.json and the image from cache.png in the
-models folder, writes the result back to cache.png (RGBA) and reports progress in
-sam_status.json. Run with --convert MODEL_NAMES (comma separated, or "all") to download and
+work folder given with --work-dir (by default the GIMP-OpenVINO folder), writes the
+result back to cache.png (RGBA) and reports progress in sam_status.json there. Run with --convert MODEL_NAMES (comma separated, or "all") to download and
 convert models ahead of time, e.g. at installation; --list shows the available models.
 """
 import argparse
@@ -55,7 +55,7 @@ def read_image(path):
     return np.ascontiguousarray(image[:, :, 2::-1]), alpha
 
 
-def run_request(request, work_dir, weight_path, status):
+def run_request(request, work_dir, shared_dir, weight_path, status):
     model_name = request.get("model_name", DEFAULT_SAM_MODEL)
     device = request.get("device_name", "CPU")
     mode = request.get("mode", "prompt")
@@ -64,7 +64,8 @@ def run_request(request, work_dir, weight_path, status):
     image, alpha = read_image(os.path.join(work_dir, "cache.png"))
 
     status("Encoding image...")
-    sam.set_image(image, cache_file=os.path.join(work_dir, "sam_embedding_cache.npz"))
+    # The embedding cache is shared by all runs, so refining prompts on the same image is fast.
+    sam.set_image(image, cache_file=os.path.join(shared_dir, "sam_embedding_cache.npz"))
 
     if mode == "everything":
         status("Segmenting everything...", 0.0)
@@ -103,6 +104,8 @@ def main():
     parser.add_argument("--list", action="store_true", help="list the available models and exit")
     parser.add_argument("--status-file", metavar="PATH",
                         help="with --convert, write the progress as JSON to this file (used by the model installer UI)")
+    parser.add_argument("--work-dir", metavar="PATH",
+                        help="folder with the request and image of this run (default: the GIMP-OpenVINO folder)")
     args = parser.parse_args()
 
     if args.list:
@@ -111,7 +114,8 @@ def main():
         return 0
 
     weight_path = get_weight_path()
-    work_dir = os.path.join(weight_path, "..")
+    shared_dir = os.path.join(weight_path, "..")
+    work_dir = args.work_dir or shared_dir
 
     if args.convert:
         try:
@@ -152,10 +156,10 @@ def main():
     with open(run_file, "r") as file:
         request = json.load(file)
     try:
-        run_request(request, work_dir, weight_path, status)
+        run_request(request, work_dir, shared_dir, weight_path, status)
         request["inference_status"] = "success"
         write_json(run_file, request)
-        error_log = os.path.join(work_dir, "error_log.txt")
+        error_log = os.path.join(shared_dir, "error_log.txt")
         if os.path.isfile(error_log):
             os.remove(error_log)
         return 0
@@ -163,7 +167,7 @@ def main():
         request["inference_status"] = "failed"
         request["error"] = str(error)
         write_json(run_file, request)
-        with open(os.path.join(work_dir, "error_log.txt"), "w") as file:
+        with open(os.path.join(shared_dir, "error_log.txt"), "w") as file:
             traceback.print_exc(file=file)
         return 1
 
