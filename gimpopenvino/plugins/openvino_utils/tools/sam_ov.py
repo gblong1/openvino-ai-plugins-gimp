@@ -39,16 +39,29 @@ def write_status(path, data):
         pass
 
 
+def read_image(path):
+    """Read the image GIMP exported: returns (HxWx3 RGB uint8, HxW alpha uint8 or None)."""
+    image = cv2.imread(path, cv2.IMREAD_UNCHANGED)
+    if image is None:
+        raise RuntimeError("Could not read the input image cache.png")
+    if image.dtype == np.uint16:
+        # GIMP exports high bit depth images as 16-bit PNG.
+        image = (image.astype(np.float32) / 257.0 + 0.5).astype(np.uint8)
+    elif image.dtype != np.uint8:
+        raise RuntimeError(f"Unsupported image format: {image.dtype}")
+    if image.ndim == 2:
+        image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+    alpha = image[:, :, 3] if image.shape[2] == 4 else None
+    return np.ascontiguousarray(image[:, :, 2::-1]), alpha
+
+
 def run_request(request, work_dir, weight_path, status):
     model_name = request.get("model_name", DEFAULT_SAM_MODEL)
     device = request.get("device_name", "CPU")
     mode = request.get("mode", "prompt")
 
     sam = SamOV(weight_path, model_name, device, status=status)
-    image = cv2.imread(os.path.join(work_dir, "cache.png"), cv2.IMREAD_COLOR)
-    if image is None:
-        raise RuntimeError("Could not read the input image cache.png")
-    image = np.ascontiguousarray(image[:, :, ::-1])
+    image, alpha = read_image(os.path.join(work_dir, "cache.png"))
 
     status("Encoding image...")
     sam.set_image(image, cache_file=os.path.join(work_dir, "sam_embedding_cache.npz"))
@@ -71,7 +84,11 @@ def run_request(request, work_dir, weight_path, status):
         mask, score = sam.predict(points=points, labels=labels, box=box)
         if not mask.any():
             raise RuntimeError("No object was found for the selection / path points")
-        output = np.dstack([image, mask.astype(np.uint8) * 255])
+        mask_alpha = mask.astype(np.uint8) * 255
+        if request.get("output") == "layer" and alpha is not None:
+            # A cutout keeps the image's own transparency inside the mask.
+            mask_alpha = np.minimum(mask_alpha, alpha)
+        output = np.dstack([image, mask_alpha])
         request["score"] = score
 
     if not cv2.imwrite(os.path.join(work_dir, "cache.png"), cv2.cvtColor(output, cv2.COLOR_RGBA2BGRA)):
