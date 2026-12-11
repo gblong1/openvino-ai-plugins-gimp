@@ -271,6 +271,7 @@ def run(procedure, run_mode, image, drawables, config, data):
 
     installer = None
     segmenting = False
+    model_in_use = None
 
     def update_model_combo():
         """List only the installed models; called again whenever the model installer changes them."""
@@ -291,7 +292,8 @@ def run(procedure, run_mode, image, drawables, config, data):
         """Show the model installer next to this dialog; both stay usable."""
         nonlocal installer
         if installer is None:
-            installer = SamModelDialog(dialog, config_path_output, on_change=update_model_combo)
+            installer = SamModelDialog(dialog, config_path_output, on_change=update_model_combo,
+                                       model_in_use=model_in_use)
 
             def forget(_window):
                 nonlocal installer
@@ -322,6 +324,13 @@ def run(procedure, run_mode, image, drawables, config, data):
     vbox.add(progress_bar)
     vbox.show_all()
 
+    def set_model_in_use(name):
+        """Tell the installer which model is segmenting, so it cannot be removed meanwhile."""
+        nonlocal model_in_use
+        model_in_use = name
+        if installer is not None:
+            installer.set_model_in_use(name)
+
     def reset_controls():
         nonlocal segmenting
         segmenting = False
@@ -340,7 +349,11 @@ def run(procedure, run_mode, image, drawables, config, data):
             segmenting = True
             grid.set_sensitive(False)
             run_button.set_sensitive(False)
-            error = segment(image, config, config_path_output, progress_bar, dialog)
+            set_model_in_use(config.get_property("model_name"))
+            try:
+                error = segment(image, config, config_path_output, progress_bar, dialog)
+            finally:
+                set_model_in_use(None)
             if error and error != CANCELLED:
                 reset_controls()
                 show_dialog(error, "Image Segmentation", "error", image_paths)

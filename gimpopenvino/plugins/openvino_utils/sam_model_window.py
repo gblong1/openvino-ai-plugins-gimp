@@ -50,7 +50,7 @@ def _format_size(megabytes):
 class SamModelDialog(Gtk.Dialog):
     """Non-modal model installer. on_change() is called after a model is installed or removed."""
 
-    def __init__(self, parent, config_path_output, on_change=None):
+    def __init__(self, parent, config_path_output, on_change=None, model_in_use=None):
         Gtk.Dialog.__init__(self, title="Image Segmentation Models", transient_for=parent,
                             destroy_with_parent=True)
         self.add_button("_Close", Gtk.ResponseType.CLOSE)
@@ -68,6 +68,7 @@ class SamModelDialog(Gtk.Dialog):
         self._queue = []
         self._current = None
         self._poll_id = None
+        self._model_in_use = model_in_use
 
         grid = Gtk.Grid(row_spacing=12, column_spacing=20)
         grid.set_border_width(20)
@@ -117,6 +118,9 @@ class SamModelDialog(Gtk.Dialog):
         if is_sam_model_installed(self._weight_path, name):
             remove = Gtk.Button(label="Remove")
             remove.connect("clicked", self._on_remove_clicked, name)
+            if name == self._model_in_use:
+                remove.set_sensitive(False)
+                remove.set_tooltip_text("This model is segmenting an image.")
             self._set_row(name, remove, Gtk.Label(label="Installed"))
         else:
             install = Gtk.Button(label="Install")
@@ -257,6 +261,16 @@ class SamModelDialog(Gtk.Dialog):
 
     # Removing
 
+    def set_model_in_use(self, name):
+        """Prevent removing the model that is segmenting an image (None when segmentation ends)."""
+        previous, self._model_in_use = self._model_in_use, name
+        for row in {previous, name} - {None}:
+            if row in self._rows and not self._is_queued_or_installing(row):
+                self._show_idle_row(row)
+
+    def _is_queued_or_installing(self, name):
+        return name in self._queue or (self._current is not None and self._current["name"] == name)
+
     def _on_remove_clicked(self, _button, name):
         confirm = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
                                     buttons=Gtk.ButtonsType.YES_NO,
@@ -264,7 +278,8 @@ class SamModelDialog(Gtk.Dialog):
         confirm.format_secondary_text("You can install it again later.")
         response = confirm.run()
         confirm.destroy()
-        if response == Gtk.ResponseType.YES:
+        # Segmentation can start while the question is open.
+        if response == Gtk.ResponseType.YES and name != self._model_in_use:
             shutil.rmtree(sam_model_dir(self._weight_path, name), ignore_errors=True)
             self._show_idle_row(name)
             self._on_change()
