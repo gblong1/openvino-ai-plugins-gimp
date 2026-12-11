@@ -73,11 +73,6 @@ output_enum = StringEnum(
 
 def get_prompts(image):
     """Collect SAM prompts from the image: selection bounding box and selected path anchors."""
-    box = None
-    _ok, non_empty, x1, y1, x2, y2 = Gimp.Selection.bounds(image)
-    if non_empty and (x1, y1, x2, y2) != (0, 0, image.get_width(), image.get_height()):
-        box = [x1, y1, x2 - 1, y2 - 1]
-
     points, labels = [], []
     for path in image.get_selected_paths() or []:
         label = 0 if path.get_name().startswith("-") else 1
@@ -87,6 +82,13 @@ def get_prompts(image):
             for i in range(2, len(control_points) - 1, 6):
                 points.append([control_points[i], control_points[i + 1]])
                 labels.append(label)
+
+    box = None
+    _ok, non_empty, x1, y1, x2, y2 = Gimp.Selection.bounds(image)
+    whole_canvas = (x1, y1, x2, y2) == (0, 0, image.get_width(), image.get_height())
+    # A box around the whole canvas adds nothing to path points, and is usually a leftover Select All.
+    if non_empty and not (whole_canvas and points):
+        box = [x1, y1, x2 - 1, y2 - 1]
     return points, labels, box
 
 
