@@ -296,7 +296,9 @@ class SamOV:
     def set_image(self, image, cache_file=None):
         """Compute (or load cached) image features for an RGB uint8 image."""
         pixel_values, self.original_size, self.resized_size = self.preprocess(image)
-        key = hashlib.sha1(np.ascontiguousarray(image).tobytes()).hexdigest() + ":" + self.model_name
+        # Images of different shapes can have the same bytes, so the shape is part of the key.
+        key = "{}:{}:{}".format(hashlib.sha1(np.ascontiguousarray(image).tobytes()).hexdigest(),
+                                "x".join(map(str, image.shape)), self.model_name)
         names = [output.get_any_name() for output in self.decoder.inputs
                  if output.get_any_name() not in ("point_coords", "point_labels")]
         if cache_file and os.path.isfile(cache_file):
@@ -310,8 +312,16 @@ class SamOV:
         result = self.encoder(pixel_values)
         self.features = {name: result[name] for name in names}
         if cache_file:
-            with open(cache_file, "wb") as f:
-                np.savez(f, key=np.array(key), **self.features)
+            # Write to a temporary file first, so a reader never sees a half-written cache.
+            tmp_file = f"{cache_file}.{os.getpid()}.tmp"
+            try:
+                with open(tmp_file, "wb") as f:
+                    np.savez(f, key=np.array(key), **self.features)
+                os.replace(tmp_file, cache_file)
+            except OSError:
+                # The cache only saves time, so failing to write it is not an error.
+                if os.path.isfile(tmp_file):
+                    os.remove(tmp_file)
 
     def _to_input_coords(self, coords):
         coords = np.asarray(coords, dtype=np.float32).copy()
