@@ -27,6 +27,7 @@ from tools.tools_utils import config_path_dir
 from sam_model_window import SamModelDialog, installed_sam_models
 
 _ = gettext.gettext
+HELP_URL = "https://github.com/intel/openvino-ai-plugins-gimp/blob/main/README.md"
 image_paths = {
     "logo": os.path.join(
         os.path.dirname(os.path.realpath(__file__)), "..", "openvino_utils", "images", "plugin_logo.png"
@@ -89,6 +90,10 @@ def get_prompts(image):
     return points, labels, box
 
 
+def open_help():
+    Gio.app_info_launch_default_for_uri(HELP_URL, None)
+
+
 def run_sam(image, request, config_path_output, progress_bar=None, dialog=None):
     """Runs the SAM tool in a subprocess. Returns (result dict, error message)."""
     work_dir = os.path.join(config_path_output["weight_path"], "..")
@@ -113,10 +118,13 @@ def run_sam(image, request, config_path_output, progress_bar=None, dialog=None):
     cancelled = []
     handler = None
     if dialog is not None:
-        handler = dialog.connect(
-            "response",
-            lambda _dialog, response: cancelled.append(True) if response != Gtk.ResponseType.OK else None,
-        )
+        def on_response(_dialog, response):
+            if response == Gtk.ResponseType.APPLY:
+                open_help()
+            elif response in (Gtk.ResponseType.CANCEL, Gtk.ResponseType.DELETE_EVENT):
+                cancelled.append(True)
+
+        handler = dialog.connect("response", on_response)
     while proc.poll() is None:
         if cancelled:
             proc.terminate()
@@ -344,8 +352,7 @@ def run(procedure, run_mode, image, drawables, config, data):
             dialog.destroy()
             return procedure.new_return_values(status, GLib.Error())
         elif response == Gtk.ResponseType.APPLY:
-            url = "https://github.com/intel/openvino-ai-plugins-gimp/blob/main/README.md"
-            Gio.app_info_launch_default_for_uri(url, None)
+            open_help()
             continue
         else:
             if not close_installer():
