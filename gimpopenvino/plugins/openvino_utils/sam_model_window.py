@@ -248,7 +248,9 @@ class SamModelDialog(Gtk.Dialog):
         except subprocess.TimeoutExpired:
             current["process"].kill()
             current["process"].wait()
-        shutil.rmtree(sam_model_dir(self._weight_path, current["name"]) + "_tmp", ignore_errors=True)
+        # The converter stages the model in a folder named after its process ID (see sam_run_ov.staging_dir).
+        staging = f"{sam_model_dir(self._weight_path, current['name'])}_tmp_{current['process'].pid}"
+        shutil.rmtree(staging, ignore_errors=True)
         for path in (current["status_file"], current["log"]):
             if os.path.isfile(path):
                 os.remove(path)

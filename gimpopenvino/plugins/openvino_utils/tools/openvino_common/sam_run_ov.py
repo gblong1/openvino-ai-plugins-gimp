@@ -44,6 +44,12 @@ def model_dir(weight_path, model_name):
     return os.path.join(weight_path, "sam-ov", model_name)
 
 
+def staging_dir(weight_path, model_name, pid=None):
+    """Where a conversion process builds the model. Each process has its own, so installs of the
+    same model from GIMP and from model_setup.py at the same time cannot delete each other's files."""
+    return f"{model_dir(weight_path, model_name)}_tmp_{os.getpid() if pid is None else pid}"
+
+
 def is_model_converted(weight_path, model_name):
     d = model_dir(weight_path, model_name)
     return all(os.path.isfile(os.path.join(d, f)) for f in ("encoder.xml", "encoder.bin", "decoder.xml", "decoder.bin"))
@@ -86,8 +92,9 @@ def convert_model(weight_path, model_name, status=_print_status):
     repo = SAM_MODELS[model_name]["repo"]
     sam2 = SAM_MODELS[model_name]["arch"] == "sam2"
     out_dir = model_dir(weight_path, model_name)
-    tmp_dir = out_dir + "_tmp"
+    tmp_dir = staging_dir(weight_path, model_name)
     shutil.rmtree(tmp_dir, ignore_errors=True)
+    shutil.rmtree(out_dir + "_tmp", ignore_errors=True)  # left by earlier versions
     os.makedirs(tmp_dir)
 
     try:
@@ -244,7 +251,12 @@ def convert_model(weight_path, model_name, status=_print_status):
             json.dump(info, f)
         shutil.rmtree(os.path.join(tmp_dir, "hf_cache"), ignore_errors=True)
         shutil.rmtree(out_dir, ignore_errors=True)
-        os.replace(tmp_dir, out_dir)
+        try:
+            os.replace(tmp_dir, out_dir)
+        except OSError:
+            # Another install of this model finished in between; replace its copy.
+            shutil.rmtree(out_dir, ignore_errors=True)
+            os.replace(tmp_dir, out_dir)
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
