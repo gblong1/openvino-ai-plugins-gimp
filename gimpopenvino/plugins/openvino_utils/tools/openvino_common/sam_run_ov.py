@@ -38,6 +38,8 @@ INPUT_SIZE = 1024
 LOWRES_SIZE = 256
 PIXEL_MEAN = np.array([123.675, 116.28, 103.53], dtype=np.float32)
 PIXEL_STD = np.array([58.395, 57.12, 57.375], dtype=np.float32)
+# Everything mode removes duplicate candidates whenever it has more than this many, to bound memory.
+MAX_CANDIDATES = 512
 
 
 def model_dir(weight_path, model_name):
@@ -403,7 +405,13 @@ class SamOV:
     def generate_masks(self, points_per_side=16, points_per_batch=64, pred_iou_thresh=None,
                        stability_score_thresh=0.92, stability_score_offset=1.0, nms_thresh=0.7,
                        min_mask_area_fraction=0.0002, progress=None):
-        """Automatic mask generation from a grid of foreground points. Returns a list of HxW bool masks."""
+        """
+        Automatic mask generation from a grid of foreground points.
+
+        Returns a list of masks, largest first. Call to_mask() on each to get it as an HxW bool
+        array: masks are kept at low resolution, as full-resolution masks of a large image
+        would need gigabytes of memory.
+        """
         if pred_iou_thresh is None:
             # SAM 2 predicts lower IoU scores than SAM for equally good masks.
             pred_iou_thresh = 0.8 if self.sam2 else 0.86
@@ -416,6 +424,13 @@ class SamOV:
         grid_points = self._to_input_coords(np.stack([xs.ravel(), ys.ravel()], axis=-1))
 
         candidates, scores, boxes = [], [], []
+
+        def remove_duplicates():
+            keep = _box_nms(np.array(boxes, dtype=np.float32), np.array(scores, dtype=np.float32), nms_thresh)
+            candidates[:] = [candidates[i] for i in keep]
+            scores[:] = [scores[i] for i in keep]
+            boxes[:] = [boxes[i] for i in keep]
+
         n_batches = int(np.ceil(len(grid_points) / points_per_batch))
         for b in range(n_batches):
             batch = grid_points[b * points_per_batch:(b + 1) * points_per_batch]
@@ -439,23 +454,36 @@ class SamOV:
                     ys_, xs_ = np.nonzero(binary)
                     if len(xs_) == 0:
                         continue
-                    candidates.append(m)
+                    # Half precision is plenty for logits that are only compared with 0.
+                    candidates.append(m.astype(np.float16))
                     scores.append(s)
                     boxes.append([xs_.min(), ys_.min(), xs_.max(), ys_.max()])
+                if len(candidates) > MAX_CANDIDATES:
+                    remove_duplicates()
             if progress:
                 progress((b + 1) / n_batches)
 
         if not candidates:
             return []
+        remove_duplicates()
 
-        keep = _box_nms(np.array(boxes, dtype=np.float32), np.array(scores, dtype=np.float32), nms_thresh)
-        min_area = min_mask_area_fraction * h * w
-        results = []
-        for i in keep:
-            mask = self.upscale_logits(candidates[i]) > 0.0
-            if mask.sum() >= min_area:
-                results.append(mask)
-        return results
+        # Sort by the area at low resolution, and drop masks that are too small.
+        lowres_area_fraction = [(c[:lh, :lw] > 0).sum() / (lh * lw) for c in candidates]
+        order = sorted((i for i, a in enumerate(lowres_area_fraction) if a >= min_mask_area_fraction),
+                       key=lambda i: -lowres_area_fraction[i])
+        return [_LowResMask(self, candidates[i]) for i in order]
+
+
+class _LowResMask:
+    """A mask from generate_masks(), kept as low-res logits until it is needed."""
+
+    def __init__(self, sam, logits):
+        self._sam = sam
+        self._logits = logits
+
+    def to_mask(self):
+        """The mask as an HxW bool array at the original image size."""
+        return self._sam.upscale_logits(self._logits.astype(np.float32)) > 0.0
 
 
 def _stability(logits, delta):
@@ -482,11 +510,15 @@ def _box_nms(boxes, scores, iou_thresh):
 
 
 def render_masks(masks, image_shape, seed=0):
-    """Paint masks (largest first, so smaller ones stay visible) into an RGBA image."""
+    """
+    Paint masks from generate_masks() into an RGBA image, one at a time to save memory.
+    They come largest first, so smaller ones painted later stay visible.
+    """
     h, w = image_shape[:2]
     out = np.zeros((h, w, 4), dtype=np.uint8)
     rng = np.random.default_rng(seed)
-    for mask in sorted(masks, key=lambda m: -int(m.sum())):
+    for mask in masks:
+        mask = mask.to_mask()
         color = rng.integers(40, 256, size=3, dtype=np.uint8)
         out[mask, :3] = color
         out[mask, 3] = 255
