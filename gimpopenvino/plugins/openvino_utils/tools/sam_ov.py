@@ -114,9 +114,13 @@ def main():
                 else:
                     convert_model(weight_path, name)
                 print(f"Installed {SAM_MODELS[name]['name']}.")
-            except Exception:
+            except Exception as error:
                 traceback.print_exc()
                 failed.append(name)
+                if args.status_file:
+                    # Lets the model installer show why the installation failed.
+                    write_status(args.status_file, {"model_name": name, "message": "Failed",
+                                                    "error": f"{type(error).__name__}: {error}"})
         if failed:
             print(f"Failed to install: {', '.join(failed)}", file=sys.stderr)
             return 1

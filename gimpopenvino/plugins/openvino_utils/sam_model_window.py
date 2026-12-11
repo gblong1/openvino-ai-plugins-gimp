@@ -198,6 +198,12 @@ class SamModelDialog(Gtk.Dialog):
     def _finish(self, current):
         name = current["name"]
         self._current = None
+        error = None
+        try:
+            with open(current["status_file"], "r") as file:
+                error = json.load(file).get("error")
+        except (OSError, ValueError):
+            pass
         if os.path.isfile(current["status_file"]):
             os.remove(current["status_file"])
         self._show_idle_row(name)
@@ -210,7 +216,11 @@ class SamModelDialog(Gtk.Dialog):
                 lines = [line.rstrip() for line in file if line.strip()]
         except OSError:
             lines = []
-        summary = lines[-1] if lines else "The installer stopped unexpectedly."
+        # Without an error from the converter (it crashed, for example), use the last log line
+        # that is not one of its own progress or summary messages.
+        messages = [line for line in lines
+                    if not line.startswith(("Installing ", "Installed ", "Failed to install:"))]
+        summary = error or (messages[-1] if messages else "The installer stopped unexpectedly.")
         self._show_error(name, summary, "\n".join(lines[-60:]) + f"\n\nFull log: {current['log']}")
 
     def _show_error(self, name, summary, details):
