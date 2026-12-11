@@ -99,6 +99,7 @@ class SamModelDialog(Gtk.Dialog):
             self._show_idle_row(name)
 
         self.connect("response", self._on_response)
+        self.connect("delete-event", self._on_delete_event)
         self.connect("destroy", lambda _w: self._cancel_all())
         self.show_all()
 
@@ -264,8 +265,16 @@ class SamModelDialog(Gtk.Dialog):
     def busy(self):
         return self._current is not None or bool(self._queue)
 
-    def _on_response(self, _dialog, _response):
+    def _on_response(self, _dialog, response):
+        # The title-bar close button is handled in _on_delete_event.
+        if response != Gtk.ResponseType.DELETE_EVENT:
+            self.request_close()
+
+    def _on_delete_event(self, _dialog, _event):
+        # Gtk.Dialog destroys itself after a delete event unless the handler returns True,
+        # which would stop the installation even if the user chose to keep it.
         self.request_close()
+        return True
 
     def request_close(self):
         """Close the window, asking first if models are being installed. Returns True if it closed."""
