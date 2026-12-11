@@ -74,7 +74,8 @@ def run_request(request, work_dir, weight_path, status):
         output = np.dstack([image, mask.astype(np.uint8) * 255])
         request["score"] = score
 
-    cv2.imwrite(os.path.join(work_dir, "cache.png"), cv2.cvtColor(output, cv2.COLOR_RGBA2BGRA))
+    if not cv2.imwrite(os.path.join(work_dir, "cache.png"), cv2.cvtColor(output, cv2.COLOR_RGBA2BGRA)):
+        raise RuntimeError("Could not write the result image cache.png")
 
 
 def main():
