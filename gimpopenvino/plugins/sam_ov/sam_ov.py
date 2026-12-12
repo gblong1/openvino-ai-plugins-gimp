@@ -94,8 +94,8 @@ def get_prompts(image):
     return points, labels, box
 
 
-def open_help():
-    Gio.app_info_launch_default_for_uri(HELP_URL, None)
+def open_help(parent):
+    open_url(HELP_URL, parent)
 
 
 def run_sam(image, request, config_path_output, work_dir, progress_bar=None, dialog=None):
@@ -121,7 +121,7 @@ def run_sam(image, request, config_path_output, work_dir, progress_bar=None, dia
     if dialog is not None:
         def on_response(_dialog, response):
             if response == Gtk.ResponseType.APPLY:
-                open_help()
+                open_help(dialog)
             elif response in (Gtk.ResponseType.CANCEL, Gtk.ResponseType.DELETE_EVENT):
                 cancelled.append(True)
 
@@ -371,7 +371,7 @@ def run(procedure, run_mode, image, drawables, config, data):
             dialog.destroy()
             return procedure.new_return_values(status, GLib.Error())
         elif response == Gtk.ResponseType.APPLY:
-            open_help()
+            open_help(dialog)
             continue
         else:
             if not close_installer():
